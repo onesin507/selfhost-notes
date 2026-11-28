@@ -35,6 +35,8 @@ Self-hosting, dev tools & server hardening notes, written in Chinese.
 按日期倒序，每条一行：日期 · 主题 · 标题。
 
 <!-- INDEX:START -->
+- 2026-11-28 · selfhost · [Android 17 开始管局域网访问：手机 App 连不上家里的自建服务时先查这个权限](selfhost/2026-11-28-android-17-local-network-permission.md)
+- 2026-11-28 · scripts · [restart-needed-check.sh：升级软件包后，找出还在用旧程序和旧库、需要重启的服务](scripts/README.md#restart-needed-checksh)
 - 2026-11-28 · security · [Java4Shell（CVE-2026-114938）：OpenJDK Base64 解码能被远程打穿，哪些机器会中、怎么查、怎么修](security/2026-11-28-java4shell-openjdk-base64.md)
 - 2026-11-28 · scripts · [java4shell-check.sh：检查本机和容器里的 Java 有没有中 Java4Shell](scripts/README.md#java4shell-checksh)
 - 2026-11-21 · selfhost · [PostgreSQL 19 发布了：升级前先查这几项，有的会让 pg_upgrade 直接拒绝](selfhost/2026-11-21-postgresql-19-upgrade-precheck.md)

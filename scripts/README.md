@@ -13,6 +13,7 @@
 
 | 脚本 | 语言 | 用途 | 收录日期 |
 | --- | --- | --- | --- |
+| [restart-needed-check.sh](restart-needed-check.sh) | Bash | 升级软件包以后，找出还在用旧程序、旧动态库的进程，按 systemd 服务和 Docker / Podman 容器归类，顺便看要不要重启整机 | 2026-11-28 |
 | [java4shell-check.sh](java4shell-check.sh) | Bash | 检查本机和 Docker / Podman 容器里的 Java 有没有中 Java4Shell（CVE-2026-114938，OpenJDK Base64 内存破坏），正在跑的进程有没有带临时缓解参数 | 2026-11-28 |
 | [nginx-h2-cve-check.sh](nginx-h2-cve-check.sh) | Bash | 检查本机 Nginx 有没有中 2026-11-18 这批漏洞（CVE-2026-123007 / 123633，HTTP/2 远程代码执行），升级后有没有重启 | 2026-11-20 |
 | [noisytcp-check.sh](noisytcp-check.sh) | Bash | 检查本机有没有修 NoisyTCP（CVE-2026-99288，内核 TCP 远程打崩），没修的话临时缓解开了没有 | 2026-11-17 |
@@ -351,3 +352,45 @@ sudo ./java4shell-check.sh -q -d || echo "这台的 Java 要处理"
 - 用 `-V` / `-c` 测了版本边界：21.0.13+9、25.0.5+8、24.0.2 判 CRIT；21.0.13.1+2、17.0.21.1+2 判 OK；17.0.5+8 判 WARN（太旧）；CPU 不满足时 21.0.13+9 降为 WARN。`-q` 在没问题时不输出。
 - 脚本过了 shellcheck。
 - 没测到：ARM 真机（只用 `-c unaffected` 模拟）、Podman、非 Debian 系系统。发行版把补丁打进去但不改上游版本号的情况会误报，请对照发行版公告。
+
+## restart-needed-check.sh
+
+这几天的 Nginx、Java4Shell、PostgreSQL 笔记里反复说到一点：**包升级完，正在跑的进程还是旧程序，不重启就等于没修**。这个脚本把"哪些还没重启"做成通用检查，不管升的是 openssl、glibc、nginx 还是 JDK 都能用。
+
+原理：包管理器升级时是删掉旧文件、放上新文件。还在用旧文件的进程，在 `/proc/<pid>/exe` 和 `/proc/<pid>/maps` 里会看到 `(deleted)` 标记。脚本扫一遍，只留下程序和动态库（`/tmp`、共享内存、memfd 这类被删的临时文件不算），再通过 cgroup 按服务归类：
+
+- **要重启**：systemd 服务，直接给出 `systemctl restart` 的服务名。
+- **要处理**：Docker / Podman 容器（给出容器 ID）、用户登录会话、不属于任何服务的零散进程。
+- **要重启整机**：装了新内核还没重启（正在跑的 `uname -r` 和 `/boot` 里最新的不一样）、系统有 `/var/run/reboot-required` 标记、或者 systemd（PID 1）自己在用旧库。
+
+只读：不重启、不杀进程、不改配置，建议命令只打印出来，要不要执行自己决定。
+
+思路参考 Debian 的 [needrestart](https://github.com/liske/needrestart) 和 debian-goodies 里的 checkrestart，代码是自己写的。装得上 needrestart 的机器用它更全面；这个脚本的好处是一个文件、不用装包，容器宿主机、临时登上去的机器也能直接跑。
+
+**依赖**：bash 4+、coreutils、awk、find。看别的用户的进程要 sudo，不用 root 跑结果不全。
+
+**常用写法**（示例）：
+
+```sh
+# apt upgrade 之后跑一下，按服务汇总
+sudo ./restart-needed-check.sh
+
+# 看每个进程具体占着哪些旧文件
+sudo ./restart-needed-check.sh -v
+
+# 放进 cron 或监控：只输出一行，靠退出码判断
+sudo ./restart-needed-check.sh -q || echo "这台有服务还没重启"
+```
+
+**退出码**：0 没有要重启的，1 有服务或进程要重启，2 要重启整机，3 参数错误。
+
+**实测**：在一台 Debian 13（systemd、Docker）上造了几种情况：
+
+- 用 `systemd-run` 起一个服务跑复制出来的程序，再把磁盘上的程序删掉换新：替换前不报，替换后报出这个服务。`systemctl restart` 之后不再报。
+- 服务用 `LD_PRELOAD` 加载一份复制的 libz，再按包管理器的做法用 `mv` 覆盖这个库：报出这个服务和具体的 `.so` 路径。
+- 另一个服务打开 `/tmp` 里的文件再删掉：没有误报。
+- Docker 容器里替换正在跑的程序：归到对应的容器 ID，提示重启或重建容器。
+- 顺带发现了一个真实的：那台机器自带的终端程序已经被更新过、进程还是旧的，归在"用户会话"里。
+- 不用 root 跑时只报当前用户看得到的进程，并给出提示；`-q` 只输出一行；未知参数退出码 3。
+- 脚本过了 shellcheck。
+- 没测到：真的 `apt upgrade` 一整批包之后的情况（用的是同样原理的手动替换）、装了新内核未重启的判断（测试机 `/boot` 是空的）、Podman、非 Debian 系系统。另外在一些沙箱环境（比如部分容器、gVisor）里，连 root 也读不了 `/proc/<pid>/maps`；脚本会提示有多少进程没查到，这时的 OK 不代表真的没问题（在一个这样的沙箱里实测过这条提示）。
