@@ -13,6 +13,7 @@
 
 | 脚本 | 语言 | 用途 | 收录日期 |
 | --- | --- | --- | --- |
+| [java4shell-check.sh](java4shell-check.sh) | Bash | 检查本机和 Docker / Podman 容器里的 Java 有没有中 Java4Shell（CVE-2026-114938，OpenJDK Base64 内存破坏），正在跑的进程有没有带临时缓解参数 | 2026-11-28 |
 | [nginx-h2-cve-check.sh](nginx-h2-cve-check.sh) | Bash | 检查本机 Nginx 有没有中 2026-11-18 这批漏洞（CVE-2026-123007 / 123633，HTTP/2 远程代码执行），升级后有没有重启 | 2026-11-20 |
 | [noisytcp-check.sh](noisytcp-check.sh) | Bash | 检查本机有没有修 NoisyTCP（CVE-2026-99288，内核 TCP 远程打崩），没修的话临时缓解开了没有 | 2026-11-17 |
 | [kernel-fallback-check.sh](kernel-fallback-check.sh) | Bash | 升级内核、重启之前，检查有没有能退回去的旧内核，以及下次重启会进哪个内核（可标出已知有问题的版本） | 2026-11-16 |
@@ -302,3 +303,51 @@ sudo ./apache-h2-cve-check.sh -q || echo "这台的 Apache 要处理"
 **退出码**：0 OK，1 WARN，2 CRIT，64 用法错误。
 
 **实测**：在 Ubuntu 26.04 上装了 apache2 2.4.66-2ubuntu2.8（已修复版）跑过。分别试了 HTTP/2 开、关，用 sudo 和不用 sudo，还把修复版本临时改高来模拟“没修”，三种结论和退出码都对得上。另外用假的 `httpd` 测了上游版本号的边界：2.4.54 和 2.4.71 判为 OK，2.4.55 和 2.4.70 判为 CRIT。脚本过了 shellcheck。
+
+## java4shell-check.sh
+
+检查本机和容器里的 Java 有没有中 2026-11-17 公开的 Java4Shell（CVE-2026-114938，OpenJDK Base64 解码内存破坏，背景见 [这篇笔记](../security/2026-11-28-java4shell-openjdk-base64.md)）。只有“JDK 没修”加上“CPU 是支持 AVX-512 VBMI 的 x86-64”才会中，所以脚本查四件事：
+
+1. CPU 有没有 `avx512f`、`avx512bw`、`avx512vbmi`、`bmi2` 四个标志（ARM64 直接判不满足）。
+2. 本机找得到的每个 `java`（PATH 里的、`JAVA_HOME` 的、`/usr/lib/jvm`、`/usr/java`、`/opt` 下常见位置的，另加 `-j` 指定的）是什么版本、修没修。
+3. 正在跑的 Java 进程用的是哪个 java，有没有带临时缓解参数（`-XX:-UseBASE64Intrinsics` 或 `-XX:UseAVX=0/1/2`，写在命令行或 `JAVA_TOOL_OPTIONS` 里都算）。升了包没重启的进程还是旧版本，这一项能看出来。
+4. 加 `-d` 时，再进每个正在跑的 Docker / Podman 容器里看 `java -version`。
+
+只读，不装软件、不改配置、不重启服务。按上游版本号判断：修复版是 17.0.21.1、21.0.13.1、25.0.5.1、27.0.1.1 及以上；17.0.6 以前的 17 不受这个漏洞影响；18–20、22–24、26 已经停更，没有修复版。
+
+**依赖**：bash 4+、grep、sed、awk、uname，查进程读 `/proc`。看别的用户的进程和用 `-d` 一般要 sudo。
+
+**常用写法**（示例）：
+
+```sh
+# 本机：CPU + 所有 java + 正在跑的 Java 进程
+sudo ./java4shell-check.sh
+
+# 顺便查正在跑的容器
+sudo ./java4shell-check.sh -d
+
+# 加一个不在常见位置的 JDK
+./java4shell-check.sh -j /srv/app/jre/bin/java
+
+# 放进 cron：-q 只在有问题时输出，退出码非 0 就要处理
+sudo ./java4shell-check.sh -q -d || echo "这台的 Java 要处理"
+```
+
+结论有三种：
+
+- **OK**：已是修复版。
+- **WARN**：版本没修，但现在不会中（CPU 不满足条件，或者进程带了缓解参数）；或者版本太旧、停更、读不出来。
+- **CRIT**：版本没修、CPU 满足条件、没带缓解参数，要尽快升级。
+
+另有 **INFO** 行只作说明，比如 CPU 标志齐不齐。
+
+**退出码**：0 OK，1 WARN，2 CRIT，64 用法错误。
+
+**实测**：在一台 Debian 13、AMD EPYC（四个标志齐全）的虚拟机上跑过：
+
+- 系统自带 openjdk-21 21.0.13+9：判 CRIT，退出码 2。用 Calif 公开的有界触发样例确认这个 JDK 确实会越界写。
+- 同一个 JDK 跑三个进程：不带参数的判 CRIT；命令行带 `-XX:-UseBASE64Intrinsics` 的和用 `JAVA_TOOL_OPTIONS` 带的，都判 WARN（暂时安全、仍要升级）。
+- 容器：`eclipse-temurin:21.0.13_9-jre` 判 CRIT，当天拉的 `eclipse-temurin:21-jre`（21.0.13.1+2）判 OK。
+- 用 `-V` / `-c` 测了版本边界：21.0.13+9、25.0.5+8、24.0.2 判 CRIT；21.0.13.1+2、17.0.21.1+2 判 OK；17.0.5+8 判 WARN（太旧）；CPU 不满足时 21.0.13+9 降为 WARN。`-q` 在没问题时不输出。
+- 脚本过了 shellcheck。
+- 没测到：ARM 真机（只用 `-c unaffected` 模拟）、Podman、非 Debian 系系统。发行版把补丁打进去但不改上游版本号的情况会误报，请对照发行版公告。
