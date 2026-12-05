@@ -13,6 +13,7 @@
 
 | 脚本 | 语言 | 用途 | 收录日期 |
 | --- | --- | --- | --- |
+| [ssh-pq-check.sh](ssh-pq-check.sh) | Bash | 检查 SSH 有没有用上抗量子密钥交换（mlkem768x25519 / sntrup761x25519），本机和 authorized_keys 里的钥匙是不是 NSA 公告点名的 Ed25519 / P-256，可实连指定主机看实际协商结果 | 2026-12-05 |
 | [restart-needed-check.sh](restart-needed-check.sh) | Bash | 升级软件包以后，找出还在用旧程序、旧动态库的进程，按 systemd 服务和 Docker / Podman 容器归类，顺便看要不要重启整机 | 2026-11-28 |
 | [java4shell-check.sh](java4shell-check.sh) | Bash | 检查本机和 Docker / Podman 容器里的 Java 有没有中 Java4Shell（CVE-2026-114938，OpenJDK Base64 内存破坏），正在跑的进程有没有带临时缓解参数 | 2026-11-28 |
 | [nginx-h2-cve-check.sh](nginx-h2-cve-check.sh) | Bash | 检查本机 Nginx 有没有中 2026-11-18 这批漏洞（CVE-2026-123007 / 123633，HTTP/2 远程代码执行），升级后有没有重启 | 2026-11-20 |
@@ -21,6 +22,42 @@
 | [pg-cve-2026-6460-check.sh](pg-cve-2026-6460-check.sh) | Bash | 检查本机和 Docker / Podman 容器里的 PostgreSQL 有没有修 2026-11-12 这批漏洞（CVE-2026-6460 等） | 2026-11-15 |
 | [apache-h2-cve-check.sh](apache-h2-cve-check.sh) | Bash | 检查本机 Apache 有没有中 CVE-2026-119618（mod_http2 远程代码执行） | 2026-11-14 |
 | [cert-expiry-check.sh](cert-expiry-check.sh) | Bash | 检查线上站点和本地证书文件还剩几天过期，用退出码告警 | 2026-11-09 |
+
+## ssh-pq-check.sh
+
+2026-12-01 NSA 公告点名 Ed25519、P-256 等 256 位椭圆曲线之后，用来盘点 SSH 的只读脚本（背景见 [这篇笔记](../security/2026-12-05-ssh-post-quantum-nsa-advisory.md)）。它查四件事：
+
+- **本机 ssh 客户端**：版本，支不支持 `mlkem768x25519-sha256`、`sntrup761x25519-sha512`、ML-DSA 混合钥匙，默认首选哪个密钥交换算法。
+- **本机 sshd**（装了才查）：生效配置里 KexAlgorithms 的首选项、有没有抗量子算法，以及主机密钥的类型和位数。读生效配置要 root，没权限会先试 `sudo -n`，不行就跳过。
+- **用户钥匙**：`~/.ssh/*.pub` 和 `authorized_keys` 里每把钥匙的类型和位数；`--authorized` 可以指定别的 authorized_keys 文件。
+- **实连主机**（`--host`，可写多次）：真的连一次，远端只执行 `exit`，从握手日志里读出实际协商的密钥交换算法、主机密钥算法、服务器接受的是哪把钥匙。用 `BatchMode`，不会弹密码框。
+
+只读：不改配置，不生成、不删除钥匙。
+
+**判定**：OK 是抗量子密钥交换或 ML-DSA 钥匙；INFO 是 RSA 3072 以上、ECDSA P-384 / P-521 这类过渡方案；WARN 是 Ed25519、P-256、RSA 2048，以及落在 curve25519 等非抗量子算法上的密钥交换；CRIT 是 RSA 2048 以下、DSA、`diffie-hellman-group1` 这类老算法。
+
+**依赖**：bash、OpenSSH 客户端（ssh、ssh-keygen）、awk、grep。
+
+**常用写法**（示例）：
+
+```sh
+# 查本机，再实连一次 GitHub
+sudo ./ssh-pq-check.sh --host git@github.com
+
+# 在客户端上实连自己的服务器，只看协商结果
+./ssh-pq-check.sh --no-sshd --no-keys --host myserver
+```
+
+**退出码**：0 全部通过，1 有 WARN，2 有 CRIT，3 缺命令，64 参数错误。
+
+**实测**：在一台 Ubuntu（OpenSSH 10.2p1）上测过：
+
+- 本机：客户端和 sshd 默认首选都是 mlkem768x25519，判 OK；主机密钥 Ed25519、P-256 判 WARN，RSA 3072 判 INFO。
+- 钥匙：现生成 RSA 1024 / 2048 / 3072、ECDSA 256 / 384、Ed25519 各一把，分别判为 CRIT / WARN / INFO / WARN / INFO / WARN。authorized_keys 里的注释行跳过，乱写的一行提示“解析不了”，不算问题。
+- 实连本机 sshd：客户端强制 curve25519 判 WARN，强制 sntrup761 判 OK，默认判 OK（mlkem768x25519）；用 P-384 钥匙登录，读出“服务器接受 ECDSA-384”；端口不通给出 WARN 和原因；主机指纹不在 known_hosts 里时提示先手动确认，不会自动接受。
+- 实连 GitHub：实际协商 mlkem768x25519-sha256；用的部署钥匙是 Ed25519，判 WARN。
+- 脚本过了 shellcheck。
+- 没测到：OpenSSH 10.6 的 ML-DSA 钥匙（测试机的 10.2 不支持）、OpenSSH 8.x / 9.x 客户端、非 Debian 系系统。
 
 ## cert-expiry-check.sh
 
