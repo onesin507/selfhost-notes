@@ -3,7 +3,9 @@
 #
 # 用途：
 #   2026-12-01 NSA 建议立即转向后量子密码，点名 256 位椭圆曲线（P-256、X25519、Ed25519）
-#   可能已不够安全。这个脚本帮你查四件事：
+#   可能已不够安全。这个脚本帮你查五件事：
+#     0. 本机每个 ssh 客户端能不能读懂当前的 ssh 配置。配置里写了某个客户端不认识的
+#        算法名（哪怕写在别的 Host 块里），这个客户端连任何主机都会直接失败；
 #     1. 本机 ssh 客户端版本，支不支持 mlkem768x25519-sha256 / sntrup761x25519-sha512，
 #        默认会不会优先用它们；
 #     2. 本机 sshd（如果装了）实际生效的 KexAlgorithms 首选项、主机密钥类型；
@@ -17,13 +19,15 @@
 #   ./ssh-pq-check.sh --host myserver --host user@example.com
 #   ./ssh-pq-check.sh --authorized /home/ubuntu/.ssh/authorized_keys
 #   ./ssh-pq-check.sh --no-sshd --no-keys --host git@github.com
+#   ./ssh-pq-check.sh --client /usr/local/bin/ssh   # 另外指定一个 ssh 客户端一起查第 0 项
 #   ./ssh-pq-check.sh -h
 #
 # 判定：
 #   OK    抗量子密钥交换（mlkem / sntrup）；ML-DSA 混合密钥
 #   INFO  RSA ≥ 3072、ECDSA P-384/P-521：NSA 列为过渡方案，暂时可用
 #   WARN  Ed25519、ECDSA P-256、RSA 2048；密钥交换落在 curve25519 / ecdh 等非 PQ 算法
-#   CRIT  RSA < 2048、DSA；密钥交换落在 diffie-hellman-group1/group14-sha1 等老算法
+#   CRIT  RSA < 2048、DSA；密钥交换落在 diffie-hellman-group1/group14-sha1 等老算法；
+#         某个 ssh 客户端读不懂 ssh 配置；sshd -t 报配置错误
 #   退出码：有 CRIT 返回 2，有 WARN 返回 1，否则 0。
 #
 # 依赖：bash、OpenSSH 客户端（ssh、ssh-keygen）、awk、grep。查 sshd 生效配置需要 root
@@ -32,12 +36,15 @@
 # 思路来源：
 #   https://bauer.codes/post/2026/12/post-quantum-github-ssh/ （2026-12-04）
 #   https://words.filippo.io/nsa-advisory/ （2026-12-02）
+#   https://nordlenord.github.io/my-shared-notes/?id=f86ed9e6f4ac17225617717a5a14255f
+#     （What broke when I enabled PQC for Git and SSH，2026-12-05，第 0 项的由来）
 # 代码为本仓库自写，MIT 授权。
 
 set -u
 
 HOSTS=()
 AUTH_FILES=()
+CLIENTS=()
 DO_SSHD=1
 DO_KEYS=1
 WARNS=0
@@ -45,13 +52,14 @@ CRITS=0
 SSH_TIMEOUT=10
 
 usage() {
-  sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) [ $# -ge 2 ] || { echo "--host 需要一个参数" >&2; exit 64; }; HOSTS+=("$2"); shift 2 ;;
     --authorized) [ $# -ge 2 ] || { echo "--authorized 需要一个参数" >&2; exit 64; }; AUTH_FILES+=("$2"); shift 2 ;;
+    --client) [ $# -ge 2 ] || { echo "--client 需要一个参数" >&2; exit 64; }; CLIENTS+=("$2"); shift 2 ;;
     --no-sshd) DO_SSHD=0; shift ;;
     --no-keys) DO_KEYS=0; shift ;;
     --timeout) [ $# -ge 2 ] || { echo "--timeout 需要一个参数" >&2; exit 64; }; SSH_TIMEOUT="$2"; shift 2 ;;
@@ -117,6 +125,30 @@ scan_pubfile() {
   [ "$n" -eq 0 ] && info "$label：$f 里没有钥匙"
 }
 
+echo "== 0. 每个 ssh 客户端能不能读懂 ssh 配置"
+# 收集本机能找到的 ssh：PATH 里所有的 ssh、几个常见位置、--client 指定的；按真实路径去重
+cands=()
+while IFS= read -r p; do [ -n "$p" ] && cands+=("$p"); done < <(type -ap ssh 2>/dev/null)
+for p in /usr/bin/ssh /usr/local/bin/ssh /opt/homebrew/bin/ssh "${CLIENTS[@]+"${CLIENTS[@]}"}"; do cands+=("$p"); done
+for c in "${CLIENTS[@]+"${CLIENTS[@]}"}"; do
+  [ -x "$c" ] || warn "--client $c 不存在或不可执行"
+done
+seen=" "
+for c in "${cands[@]}"; do
+  [ -x "$c" ] || continue
+  real=$(readlink -f "$c" 2>/dev/null || echo "$c")
+  case "$seen" in *" $real "*) continue ;; esac
+  seen="$seen$real "
+  cver=$("$c" -V 2>&1 | head -n 1)
+  # -G 只解析配置、打印结果，不发起连接；配置里有它不认识的算法名时会以 255 退出
+  if cerr=$("$c" -G placeholder.invalid 2>&1 >/dev/null); then
+    ok "$c（$cver）能读懂当前配置"
+  else
+    crit "$c（$cver）读不懂当前 ssh 配置，用它连任何主机都会直接失败：$(printf '%s\n' "$cerr" | grep -v terminating | head -n 1)"
+    info "  写在别的 Host / Match 块里、用 Include 引进来、前面加 + 号都一样会报错；把新算法挪到单独的配置文件，用 ssh -F 只给新客户端用"
+  fi
+done
+
 echo "== 1. 本机 ssh 客户端"
 ver=$(ssh -V 2>&1)
 info "版本：$ver"
@@ -140,7 +172,15 @@ if [ "$DO_SSHD" -eq 1 ]; then
     SSHD=$(command -v sshd 2>/dev/null || echo /usr/sbin/sshd)
     conf=$("$SSHD" -T 2>/dev/null)
     if [ -z "$conf" ] && command -v sudo >/dev/null 2>&1; then conf=$(sudo -n "$SSHD" -T 2>/dev/null); fi
+    # 读不到时分清是没权限还是配置本身写错了（写错了 sshd -t 会报具体哪一行）
+    terr=""
     if [ -z "$conf" ]; then
+      if [ "$(id -u)" -eq 0 ]; then terr=$("$SSHD" -t 2>&1)
+      elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then terr=$(sudo -n "$SSHD" -t 2>&1); fi
+    fi
+    if [ -n "$terr" ]; then
+      crit "sshd -t 报配置错误，这时重启 sshd 会起不来：$(printf '%s\n' "$terr" | head -n 1)"
+    elif [ -z "$conf" ]; then
       info "读不到 sshd 生效配置（需要 root，可用 sudo 重跑），跳过算法检查"
     else
       skex=$(printf '%s\n' "$conf" | awk '$1=="kexalgorithms"{print $2}')

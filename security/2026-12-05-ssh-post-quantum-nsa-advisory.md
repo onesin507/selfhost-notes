@@ -76,6 +76,36 @@ ssh -i ~/.ssh/id_ecdsa384 -o IdentitiesOnly=yes myserver true && echo 新钥匙�
 
 确认新钥匙能登录之后，再去服务器的 `~/.ssh/authorized_keys` 里删掉旧的 Ed25519 那一行。GitHub 要在 https://github.com/settings/keys 上传新公钥，用 SSH 签名提交的还要把它登记成签名钥匙。
 
+## 真动手以后会坏在哪（同日追加）
+
+2026-12-05 HN 上有一篇实操记录（What broke when I enabled PQC for Git and SSH，Mac + Ubuntu 服务器，要求 Git 走 HTTPS 时用混合密钥交换、SSH 用混合密钥交换加 ML-DSA 混合签名），踩了四个坑，对自建服务器的人都有参考价值：
+
+- **Git 走 HTTPS 时，坑在 Git 用的 TLS 库**：服务器要求 `X25519MLKEM768` 后，macOS 自带的 Git 2.54.0 连不上，因为它链接的是 LibreSSL 3.3.6，不支持这个算法；就算换成上游最新的 Git 2.56.1，只要还用这个 TLS 库也一样。作者换成了 conda-forge 打包、链接 OpenSSL 3.6.5 的 Git 才通。**你的 Nginx / Caddy 要是打算只留混合密钥交换，先确认所有客户端（包括 CI、手机 App）的 TLS 库支持**，否则先把它放在首位、保留 X25519 兜底。
+- **发行版自带的 OpenSSH 还没到 10.6**：作者说到 12 月 3 日为止，最新的 Ubuntu 26.10 带的也是 OpenSSH 10.5p1，只支持 ML-DSA 的早期实验版，最后是两端都自己装了 10.6p2。跟上面“ML-DSA 钥匙现在还用不上”的判断一致。
+- **后台服务用的不是你终端里那个程序**：终端里已经换成新 Git 了，但同步服务有自己的 PATH，还在调用系统自带的老 Git。systemd 服务、cron、CI runner 都有这个问题，改完要看一下它们实际调用的是哪个路径。
+- **最要命的一条：一个配置项会让老客户端连所有主机都失败**。作者在共用的 `~/.ssh/config` 里给自己服务器写了新的签名算法，系统自带的老 ssh 读不懂这一行，结果连**别的主机**也直接中止。
+
+第四条我在 OpenSSH 10.2 和 Ubuntu 22.04 的 OpenSSH 8.9 上都复现了：只要写了本机 ssh 不认识的算法名，下面这几种写法**全都会让它连任何主机都直接退出**（`ssh -G` 返回 255）：
+
+- 写在只匹配某台主机的 `Host` 块里；
+- 写在 `Match exec "..."` 块里（想用条件判断绕过去也不行）；
+- 放进单独文件再用 `Include` 引进来（`Include` 写在 `Host` 块里也一样）；
+- 算法名前面加 `+`（“在默认列表上追加”）。
+
+能用的办法只有作者那种：**把新算法写进一个单独的配置文件，只在调用新客户端时用 `-F` 指定**。示例：
+
+```sh
+# ~/.ssh/pq.conf 只给新版 ssh 用，主配置 ~/.ssh/config 里不出现新算法名
+# Host myserver
+#     HostName myserver.example.com
+#     KexAlgorithms mlkem768x25519-sha256
+/usr/local/bin/ssh -F ~/.ssh/pq.conf myserver
+```
+
+要让 Git 也走这个配置，可以对这一个仓库设 `git config core.sshCommand "/usr/local/bin/ssh -F ~/.ssh/pq.conf"`（示例）。
+
+[ssh-pq-check.sh](../scripts/ssh-pq-check.sh) 因此加了第 0 项检查：把本机能找到的每个 ssh（PATH 里的、`/usr/bin`、`/usr/local/bin`、`/opt/homebrew/bin`，再加 `--client` 指定的）都拿来读一遍当前配置，有读不懂的就判 CRIT 并给出报错的那一行；服务端那边，`sshd -t` 报错时也直接判 CRIT。
+
 ## 注意和坑
 
 - **服务端别只留抗量子算法**：Ubuntu 20.04 自带的 OpenSSH 8.2、很多手机 SSH App、老的 Go / Java SSH 库可能两种都不支持，只留它们会让这些客户端连不上。先放在最前面、保留 curve25519 兜底，确认没人用老客户端了再去掉。OpenSSH 10.6 的 sshd 新增了默认开启的 `WarnWeakCrypto`，客户端用非抗量子密钥交换时会记日志，升上去以后可以拿来统计。
@@ -91,4 +121,5 @@ ssh -i ~/.ssh/id_ecdsa384 -o IdentitiesOnly=yes myserver true && echo 新钥匙�
 - NSA 公告原文（2026-12-01）：https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF
 - GitHub Changelog：Security improvements for SSH（2026-09-22）：https://github.blog/changelog/2026-09-22-security-improvements-for-ssh/
 - OpenSSH 发布说明（各版本的密钥交换默认值、ML-DSA 支持、WarnWeakCrypto）：https://www.openssh.com/releasenotes.html
+- 实操踩坑记录：What broke when I enabled PQC for Git and SSH（2026-12-05，Hacker News 首页）：https://nordlenord.github.io/my-shared-notes/?id=f86ed9e6f4ac17225617717a5a14255f
 - Ubuntu 软件包版本：https://packages.ubuntu.com/jammy/openssh-server 、https://packages.ubuntu.com/noble/openssh-server

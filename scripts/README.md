@@ -25,12 +25,15 @@
 
 ## ssh-pq-check.sh
 
-2026-12-01 NSA 公告点名 Ed25519、P-256 等 256 位椭圆曲线之后，用来盘点 SSH 的只读脚本（背景见 [这篇笔记](../security/2026-12-05-ssh-post-quantum-nsa-advisory.md)）。它查四件事：
+2026-12-01 NSA 公告点名 Ed25519、P-256 等 256 位椭圆曲线之后，用来盘点 SSH 的只读脚本（背景见 [这篇笔记](../security/2026-12-05-ssh-post-quantum-nsa-advisory.md)）。它查五件事：
 
+- **每个 ssh 客户端能不能读懂配置**（同日晚追加）：本机 PATH 里的 ssh、`/usr/bin/ssh`、`/usr/local/bin/ssh`、`/opt/homebrew/bin/ssh`，再加 `--client` 指定的，逐个用 `ssh -G` 读一遍当前配置。配置里写了某个客户端不认识的算法名，哪怕写在别的 `Host` 块里，这个客户端连任何主机都会失败，判 CRIT 并给出报错的那一行。
 - **本机 ssh 客户端**：版本，支不支持 `mlkem768x25519-sha256`、`sntrup761x25519-sha512`、ML-DSA 混合钥匙，默认首选哪个密钥交换算法。
 - **本机 sshd**（装了才查）：生效配置里 KexAlgorithms 的首选项、有没有抗量子算法，以及主机密钥的类型和位数。读生效配置要 root，没权限会先试 `sudo -n`，不行就跳过。
 - **用户钥匙**：`~/.ssh/*.pub` 和 `authorized_keys` 里每把钥匙的类型和位数；`--authorized` 可以指定别的 authorized_keys 文件。
 - **实连主机**（`--host`，可写多次）：真的连一次，远端只执行 `exit`，从握手日志里读出实际协商的密钥交换算法、主机密钥算法、服务器接受的是哪把钥匙。用 `BatchMode`，不会弹密码框。
+
+sshd 那项另外加了一条：读不到生效配置时，如果有 root 权限，会跑一次 `sshd -t`，报配置错误就判 CRIT（这时重启 sshd 会起不来）。
 
 只读：不改配置，不生成、不删除钥匙。
 
@@ -46,6 +49,9 @@ sudo ./ssh-pq-check.sh --host git@github.com
 
 # 在客户端上实连自己的服务器，只看协商结果
 ./ssh-pq-check.sh --no-sshd --no-keys --host myserver
+
+# 装了第二个 ssh（比如自己编译的 10.6），一起查它和系统自带的能不能读懂配置
+./ssh-pq-check.sh --no-sshd --no-keys --client /opt/openssh/bin/ssh
 ```
 
 **退出码**：0 全部通过，1 有 WARN，2 有 CRIT，3 缺命令，64 参数错误。
@@ -56,6 +62,14 @@ sudo ./ssh-pq-check.sh --host git@github.com
 - 钥匙：现生成 RSA 1024 / 2048 / 3072、ECDSA 256 / 384、Ed25519 各一把，分别判为 CRIT / WARN / INFO / WARN / INFO / WARN。authorized_keys 里的注释行跳过，乱写的一行提示“解析不了”，不算问题。
 - 实连本机 sshd：客户端强制 curve25519 判 WARN，强制 sntrup761 判 OK，默认判 OK（mlkem768x25519）；用 P-384 钥匙登录，读出“服务器接受 ECDSA-384”；端口不通给出 WARN 和原因；主机指纹不在 known_hosts 里时提示先手动确认，不会自动接受。
 - 实连 GitHub：实际协商 mlkem768x25519-sha256；用的部署钥匙是 Ed25519，判 WARN。
+- 第 0 项（2026-12-05 晚追加，在 box 的 Debian 13 上测，系统 ssh 是 OpenSSH 10.0；另用 Ubuntu 22.04 容器里的 OpenSSH 8.9 当“老客户端”，用 `--client` 传进去）：
+  - 干净配置：两个都判 OK，退出码 0。
+  - 在一个不相干的 `Host` 块里写 `KexAlgorithms mlkem768x25519-sha256`：10.0 判 OK，8.9 判 CRIT（报 `Unsupported KEX algorithm`），退出码 2。
+  - 在不相干的 `Host` 块里写 `HostKeyAlgorithms +ssh-mldsa44-ed25519`：两个都不认识，都判 CRIT，并指出是配置第几行。
+  - 把新算法挪到单独文件、主配置不提：两个都判 OK；用 `ssh -F` 指定那个文件时，新客户端照样读出 mlkem768。
+  - `--client` 给了不存在的路径：判 WARN。
+  - 在 Ubuntu 22.04 容器里装 openssh-server，往 `sshd_config.d` 写一行它不认识的 mlkem：判 CRIT，报出 `sshd -t` 的错误；去掉之前正常读出首选 curve25519（Ubuntu 22.04 默认确实不优先用 sntrup）。
+  - 用 Include、`Match exec` 包起来也会报错这几点，是在 OpenSSH 10.2 上手动用 `ssh -F 测试文件 -G` 验证的。
 - 脚本过了 shellcheck。
 - 没测到：OpenSSH 10.6 的 ML-DSA 钥匙（测试机的 10.2 不支持）、OpenSSH 8.x / 9.x 客户端、非 Debian 系系统。
 
