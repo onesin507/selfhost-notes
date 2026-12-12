@@ -13,6 +13,7 @@
 
 | 脚本 | 语言 | 用途 | 收录日期 |
 | --- | --- | --- | --- |
+| [orjson-check.sh](orjson-check.sh) | Bash | 找出本机和 Docker / Podman 容器里的 orjson（2026-12 公开的未修复漏洞），哪些进程已载入它，有没有换成 meteorjson 或装兼容层 | 2026-12-12 |
 | [ssh-pq-check.sh](ssh-pq-check.sh) | Bash | 检查 SSH 有没有用上抗量子密钥交换（mlkem768x25519 / sntrup761x25519），本机和 authorized_keys 里的钥匙是不是 NSA 公告点名的 Ed25519 / P-256，可实连指定主机看实际协商结果 | 2026-12-05 |
 | [restart-needed-check.sh](restart-needed-check.sh) | Bash | 升级软件包以后，找出还在用旧程序、旧动态库的进程，按 systemd 服务和 Docker / Podman 容器归类，顺便看要不要重启整机 | 2026-11-28 |
 | [java4shell-check.sh](java4shell-check.sh) | Bash | 检查本机和 Docker / Podman 容器里的 Java 有没有中 Java4Shell（CVE-2026-114938，OpenJDK Base64 内存破坏），正在跑的进程有没有带临时缓解参数 | 2026-11-28 |
@@ -22,6 +23,55 @@
 | [pg-cve-2026-6460-check.sh](pg-cve-2026-6460-check.sh) | Bash | 检查本机和 Docker / Podman 容器里的 PostgreSQL 有没有修 2026-11-12 这批漏洞（CVE-2026-6460 等） | 2026-11-15 |
 | [apache-h2-cve-check.sh](apache-h2-cve-check.sh) | Bash | 检查本机 Apache 有没有中 CVE-2026-119618（mod_http2 远程代码执行） | 2026-11-14 |
 | [cert-expiry-check.sh](cert-expiry-check.sh) | Bash | 检查线上站点和本地证书文件还剩几天过期，用退出码告警 | 2026-11-09 |
+
+## orjson-check.sh
+
+找出本机和容器里的 orjson。2026-12-10 公开的几个 orjson 漏洞（CVE-2026-111182、CVE-2026-120505、CVE-2026-120506 等，背景见 [这篇笔记](../security/2026-12-12-orjson-unpatched-meteorjson.md)）上游没有修复版，只能换库，所以脚本不判断版本修没修，只查“还有没有、在不在用”：
+
+1. 在 `/usr /opt /srv /home /root /var/lib`（或 `-r` 指定的目录）下找每一份 `orjson-*.dist-info` / `egg-info` 和 `meteorjson-*.dist-info`，列出版本、所在环境，以及同一环境里还有哪些包写了依赖 orjson。系统包 `python3-orjson` 另报一行。
+2. 同一环境里有没有 `meteorjson[orjson]` 兼容层（`meteorjson_orjson*.pth`）。
+3. 读 `/proc/PID/maps`，找已经把 orjson 二进制模块载入内存的进程，带上 systemd 服务名、是否在容器里。换了包没重启的进程会在这里出现；兼容层生效的进程载入的是 meteorjson，不会报。
+4. 加 `-d` 时，进每个正在跑的 Docker / Podman 容器里找。
+
+只读，不装软件、不改文件、不重启服务。
+
+**依赖**：bash 4+、find、grep、sed、awk，查进程读 `/proc`。看别的用户的进程和用 `-d` 一般要 sudo。
+
+**常用写法**（示例）：
+
+```sh
+# 本机：磁盘上的 orjson + 正在用它的进程
+sudo ./orjson-check.sh
+
+# 顺便查正在跑的容器
+sudo ./orjson-check.sh -d
+
+# 只查某个项目目录，不查进程
+./orjson-check.sh -r /opt/mybot -P
+
+# 放进 cron：-q 只在有问题时输出
+sudo ./orjson-check.sh -q -d || echo "这台还有 orjson"
+```
+
+结论：
+
+- **CRIT**：有进程载入了 orjson（没被兼容层转走），或容器里有 orjson 且没装兼容层。
+- **WARN**：磁盘上有 orjson，但没看到进程在用；或装了系统包 `python3-orjson`。
+- **INFO**：orjson 还在但同环境装了兼容层；或只装了 meteorjson；或有进程没权限看。
+- **OK**：没找到。
+
+**退出码**：0 OK，1 WARN，2 CRIT，64 用法错误。
+
+**实测**（2026-12-12，Debian 13、Python 3.13、Docker）：
+
+- 三个 venv：只装 orjson 3.13.0 → WARN；只装 meteorjson → INFO；orjson + `meteorjson[orjson]` → INFO（标出兼容层）。
+- 同时跑两个 `import orjson` 的进程：只装 orjson 的那个判 CRIT 并给出 `.so` 路径；装了兼容层的那个没报（它实际载入的是 meteorjson）。
+- 系统包：临时装 Debian 的 `python3-orjson`（3.10.7-2+b1）后判 WARN 并报出包版本，测完已卸载。
+- 依赖关系：造了一个写着 `Requires-Dist: orjson>=3.9` 的包和一个写 `orjsonx` 的包，只报了前者。
+- 容器（`-d`）：干净的 `python:3.13-slim` → OK；装 orjson 的 → CRIT；装了兼容层的 → INFO。
+- `-q` 只输出 WARN / CRIT；空目录 + 无进程判 OK；错误选项退出码 64。
+
+**没测到的**：Podman、conda 环境、zipapp / PyInstaller 打包进单个文件的 orjson（找不到 dist-info，脚本看不到）、非 Debian 系系统。
 
 ## ssh-pq-check.sh
 

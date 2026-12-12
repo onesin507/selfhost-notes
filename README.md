@@ -35,6 +35,8 @@ Self-hosting, dev tools & server hardening notes, written in Chinese.
 按日期倒序，每条一行：日期 · 主题 · 标题。
 
 <!-- INDEX:START -->
+- 2026-12-12 · security · [orjson 出了没人修的严重漏洞：Home Assistant 先升 2026.12.2，自己的 Python 服务换成 meteorjson](security/2026-12-12-orjson-unpatched-meteorjson.md)
+- 2026-12-12 · scripts · [orjson-check.sh：找出本机和容器里的 orjson、哪些进程正在用、有没有换成 meteorjson](scripts/README.md#orjson-checksh)
 - 2026-12-05 · security · [追加：真动手开抗量子会坏在哪——配置里一个新算法名能让老 ssh 连所有主机都失败，ssh-pq-check.sh 加了这项检查](security/2026-12-05-ssh-post-quantum-nsa-advisory.md#真动手以后会坏在哪同日追加)
 - 2026-12-05 · security · [NSA 公告点名 Ed25519 和 P-256：自己的 SSH 先把密钥交换换成抗量子的，登录钥匙再看情况换](security/2026-12-05-ssh-post-quantum-nsa-advisory.md)
 - 2026-12-05 · scripts · [ssh-pq-check.sh：检查 SSH 有没有用上抗量子密钥交换、手里的钥匙在不在 NSA 点名范围](scripts/README.md#ssh-pq-checksh)
