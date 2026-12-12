@@ -35,6 +35,8 @@ Self-hosting, dev tools & server hardening notes, written in Chinese.
 按日期倒序，每条一行：日期 · 主题 · 标题。
 
 <!-- INDEX:START -->
+- 2026-12-12 · security · [自建 GitLab 19.2+ 在每个议题页里给 AI 代理塞了隐藏指令：管理员关不掉，先用 nginx sub_filter 删掉命令式句子](security/2026-12-12-gitlab-hidden-ai-context-block.md)
+- 2026-12-12 · scripts · [gitlab-ai-context-check.sh：真请求议题页看有没有隐藏的 AI 指令块、sub_filter 生没生效，并检查本机 / 容器里的 GitLab 版本和配置](scripts/README.md#gitlab-ai-context-checksh)
 - 2026-12-12 · security · [orjson 出了没人修的严重漏洞：Home Assistant 先升 2026.12.2，自己的 Python 服务换成 meteorjson](security/2026-12-12-orjson-unpatched-meteorjson.md)
 - 2026-12-12 · scripts · [orjson-check.sh：找出本机和容器里的 orjson、哪些进程正在用、有没有换成 meteorjson](scripts/README.md#orjson-checksh)
 - 2026-12-05 · security · [追加：真动手开抗量子会坏在哪——配置里一个新算法名能让老 ssh 连所有主机都失败，ssh-pq-check.sh 加了这项检查](security/2026-12-05-ssh-post-quantum-nsa-advisory.md#真动手以后会坏在哪同日追加)

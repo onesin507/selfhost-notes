@@ -13,6 +13,7 @@
 
 | 脚本 | 语言 | 用途 | 收录日期 |
 | --- | --- | --- | --- |
+| [gitlab-ai-context-check.sh](gitlab-ai-context-check.sh) | Bash | 检查自建 GitLab（19.2–19.6）议题页里有没有隐藏的 AI 代理指令块、nginx sub_filter 缓解生没生效，以及本机 / 容器里 Omnibus 的版本和配置 | 2026-12-12 |
 | [orjson-check.sh](orjson-check.sh) | Bash | 找出本机和 Docker / Podman 容器里的 orjson（2026-12 公开的未修复漏洞），哪些进程已载入它，有没有换成 meteorjson 或装兼容层 | 2026-12-12 |
 | [ssh-pq-check.sh](ssh-pq-check.sh) | Bash | 检查 SSH 有没有用上抗量子密钥交换（mlkem768x25519 / sntrup761x25519），本机和 authorized_keys 里的钥匙是不是 NSA 公告点名的 Ed25519 / P-256，可实连指定主机看实际协商结果 | 2026-12-05 |
 | [restart-needed-check.sh](restart-needed-check.sh) | Bash | 升级软件包以后，找出还在用旧程序、旧动态库的进程，按 systemd 服务和 Docker / Podman 容器归类，顺便看要不要重启整机 | 2026-11-28 |
@@ -23,6 +24,55 @@
 | [pg-cve-2026-6460-check.sh](pg-cve-2026-6460-check.sh) | Bash | 检查本机和 Docker / Podman 容器里的 PostgreSQL 有没有修 2026-11-12 这批漏洞（CVE-2026-6460 等） | 2026-11-15 |
 | [apache-h2-cve-check.sh](apache-h2-cve-check.sh) | Bash | 检查本机 Apache 有没有中 CVE-2026-119618（mod_http2 远程代码执行） | 2026-11-14 |
 | [cert-expiry-check.sh](cert-expiry-check.sh) | Bash | 检查线上站点和本地证书文件还剩几天过期，用退出码告警 | 2026-11-09 |
+
+## gitlab-ai-context-check.sh
+
+检查自建 GitLab 有没有在页面里给 AI 代理塞隐藏指令（背景见 [这篇笔记](../security/2026-12-12-gitlab-hidden-ai-context-block.md)）。两类检查，可以一起用：
+
+1. `-u`：用 curl（带 `--compressed`，跟浏览器一样要 gzip）真请求议题 / 工作项页面，取出 `data-testid="ai-context"` 块，看是老的命令式写法、新的温和写法、还是命令式句子已被 sub_filter 删掉；有群组自定义指令就把原文列出来。跳到登录页、非 200、返回的不像 GitLab 页面（人机验证之类）都报 FAIL，不会误判成 OK。
+2. `-l` / `-C 容器`：读 Omnibus 安装的 `VERSION`、`app/helpers/ai_context_helper.rb`（有没有 `ai_context_block` 开关、是哪种写法）和 `/etc/gitlab/gitlab.rb`（有没有没被注释的 sub_filter 缓解）。
+
+只读：不改配置、不重启、不调写接口。
+
+**常用写法**（示例）：
+
+```sh
+# 公开项目的议题页
+./gitlab-ai-context-check.sh -u https://git.example.com/group/proj/-/work_items/1
+
+# 私有项目：从浏览器导出 Netscape 格式 cookie
+./gitlab-ai-context-check.sh -c cookie.txt -u https://git.example.com/group/proj/-/issues
+
+# 官方 Docker 镜像：容器里的版本和配置 + 真请求一次
+./gitlab-ai-context-check.sh -C gitlab -u http://127.0.0.1:8080/group/proj/-/issues
+
+# 本机 Omnibus；放进 cron 用 -q，只在有问题时输出
+sudo ./gitlab-ai-context-check.sh -q -l || echo "GitLab 还在输出隐藏指令"
+```
+
+结论：
+
+- **CRIT**：页面里有老的命令式块（或 gitlab.com 上 `ref=HEAD` 的链接）；或安装里没有开关、gitlab.rb 也没配 sub_filter。
+- **WARN**：页面里的块是新写法（19.7+ 有人打开了开关）或只剩文件列表（sub_filter 生效）；或安装没有开关但配了 sub_filter，要用 `-u` 确认。
+- **INFO**：块里具体含什么、自定义指令原文；不是 Omnibus 安装时跳过。
+- **OK**：页面里没有这个块；或版本早于 19.2；或代码里已有 `ai_context_block` 开关（默认关）。
+- **FAIL**：页面没取到、容器找不到。
+
+**退出码**：0 OK，1 WARN，2 CRIT，3 有页面没取到（且没有 WARN / CRIT），64 用法错误。
+
+**实测**（2026-12-12，box 上的 Debian、Docker、nginx:stable）：
+
+- 真实公开实例：KDE、Framagit 的议题页 → CRIT，三项老内容都列出；gitlab.com 的议题页 → OK；Framagit 上不存在的项目（会被跳到登录页）→ FAIL，没有误判成 OK。
+- 安装检查（`-C`）：用 Debian 容器模拟 Omnibus 目录结构，放进官方源码里的真实 helper 文件：
+  - 19.6.3 的 helper、无 gitlab.rb → CRIT；同一个 helper + 写了 sub_filter 的 gitlab.rb → WARN。
+  - master 的 helper（带 `ai_context_block` 开关）→ OK；没有 helper 的 19.1 → OK；没有 `/opt/gitlab` 的容器 → INFO 跳过；不存在的容器 → FAIL。
+- sub_filter 实测（后端 nginx 开 gzip 提供页面，前端 nginx 做 sub_filter）：
+  - 直连后端：老写法页面 → CRIT；新写法 + 群组自定义指令的页面 → WARN，并列出指令原文；删掉块的页面 → OK。
+  - 前端只写 sub_filter：脚本判 CRIT（带 gzip 请求时替换没生效），而不带压缩的 curl 看起来是干净的——这就是脚本强制 `--compressed` 的原因。
+  - 前端加 `proxy_set_header Accept-Encoding "";` → WARN（句子已删，块还在）。
+- `-q` 只输出 WARN / CRIT；不带参数、错误选项退出码 64；shellcheck 无告警。
+
+**没测到的**：真正装好的 Omnibus / 官方 Docker 镜像（用的是模拟目录 + 真实 helper 文件）、Omnibus 自带 nginx 里的 sub_filter、源码安装和 Helm 部署、带 cookie 的私有项目、Podman。
 
 ## orjson-check.sh
 
