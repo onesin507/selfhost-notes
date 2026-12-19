@@ -13,6 +13,7 @@
 
 | 脚本 | 语言 | 用途 | 收录日期 |
 | --- | --- | --- | --- |
+| [apt-trust-audit.sh](apt-trust-audit.sh) | Bash | 列出每个 APT 源有没有 signed-by、全局信任（trusted.gpg / trusted.gpg.d）里有哪些钥匙、任何位置的已吊销或过期钥匙，检查 packages.redis.io 源是否已换 2026-12-16 的新钥匙，可扫目录里的旧钥匙地址 | 2026-12-19 |
 | [osc-context-check.sh](osc-context-check.sh) | Bash | 检查 systemd 258+ 的 OSC 3008 钩子在不在、登录 bash 会不会输出带 machine-id 的序列、tmpfiles 屏蔽和 dpkg-divert 做没做全，可扫已有的日志文件 | 2026-12-19 |
 | [gitlab-ai-context-check.sh](gitlab-ai-context-check.sh) | Bash | 检查自建 GitLab（19.2–19.6）议题页里有没有隐藏的 AI 代理指令块、nginx sub_filter 缓解生没生效，以及本机 / 容器里 Omnibus 的版本和配置 | 2026-12-12 |
 | [orjson-check.sh](orjson-check.sh) | Bash | 找出本机和 Docker / Podman 容器里的 orjson（2026-12 公开的未修复漏洞），哪些进程已载入它，有没有换成 meteorjson 或装兼容层 | 2026-12-12 |
@@ -123,6 +124,22 @@ sudo ./orjson-check.sh -q -d || echo "这台还有 orjson"
 - `-q` 只输出 WARN / CRIT；空目录 + 无进程判 OK；错误选项退出码 64。
 
 **没测到的**：Podman、conda 环境、zipapp / PyInstaller 打包进单个文件的 orjson（找不到 dist-info，脚本看不到）、非 Debian 系系统。
+
+## apt-trust-audit.sh
+
+Redis 在 2026-12-16 吊销了 packages.redis.io 的旧签名钥匙（背景见 [这篇笔记](../security/2026-12-19-redis-apt-signing-key-revoked.md)）。脚本查：
+
+- 每个 APT 源（`.list` 和 deb822 `.sources`）写没写 `signed-by`，指向的钥匙文件在不在、读不读得出；
+- `/etc/apt/trusted.gpg` 和 `trusted.gpg.d/` 里的全局钥匙；
+- 任何钥匙目录里已吊销 / 过期的钥匙（内置 Redis 旧钥匙指纹，`--revoked` 可加别的）；
+- packages.redis.io 源有没有用上新 APT 钥匙 `7D18B3118601AE8E7164060C1DAFBC586C45B649`；
+- `--scan-dir 目录`：找还在用旧地址 `packages.redis.io/gpg` 的文件。
+
+只看不改、不联网、不需要 root；需要 gpg。退出码 0 / 1 / 2 对应 OK / WARN / CRIT。
+
+**测过的**：Debian 13 和 Ubuntu 24.04 容器，用真实的新旧两把钥匙造了 8 种情况，结论全对，详见笔记的实测记录。
+
+**没测到的**：RPM 系统、带吊销证书的钥匙文件、真实机器上的 `apt-get update`。
 
 ## osc-context-check.sh
 
