@@ -35,6 +35,8 @@ Self-hosting, dev tools & server hardening notes, written in Chinese.
 按日期倒序，每条一行：日期 · 主题 · 标题。
 
 <!-- INDEX:START -->
+- 2026-12-19 · security · [systemd 258+ 往 bash 提示符里塞 OSC 3008：每条命令都向终端发 machine-id，照官方注释关掉会自己回来](security/2026-12-19-systemd-osc3008-bash-machine-id.md)
+- 2026-12-19 · scripts · [osc-context-check.sh：查本机登录 bash 会不会输出 OSC 3008、关得彻不彻底，并扫日志里的 machineid](scripts/README.md#osc-context-checksh)
 - 2026-12-12 · security · [自建 GitLab 19.2+ 在每个议题页里给 AI 代理塞了隐藏指令：管理员关不掉，先用 nginx sub_filter 删掉命令式句子](security/2026-12-12-gitlab-hidden-ai-context-block.md)
 - 2026-12-12 · scripts · [gitlab-ai-context-check.sh：真请求议题页看有没有隐藏的 AI 指令块、sub_filter 生没生效，并检查本机 / 容器里的 GitLab 版本和配置](scripts/README.md#gitlab-ai-context-checksh)
 - 2026-12-12 · security · [orjson 出了没人修的严重漏洞：Home Assistant 先升 2026.12.2，自己的 Python 服务换成 meteorjson](security/2026-12-12-orjson-unpatched-meteorjson.md)

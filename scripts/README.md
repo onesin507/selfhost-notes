@@ -13,6 +13,7 @@
 
 | 脚本 | 语言 | 用途 | 收录日期 |
 | --- | --- | --- | --- |
+| [osc-context-check.sh](osc-context-check.sh) | Bash | 检查 systemd 258+ 的 OSC 3008 钩子在不在、登录 bash 会不会输出带 machine-id 的序列、tmpfiles 屏蔽和 dpkg-divert 做没做全，可扫已有的日志文件 | 2026-12-19 |
 | [gitlab-ai-context-check.sh](gitlab-ai-context-check.sh) | Bash | 检查自建 GitLab（19.2–19.6）议题页里有没有隐藏的 AI 代理指令块、nginx sub_filter 缓解生没生效，以及本机 / 容器里 Omnibus 的版本和配置 | 2026-12-12 |
 | [orjson-check.sh](orjson-check.sh) | Bash | 找出本机和 Docker / Podman 容器里的 orjson（2026-12 公开的未修复漏洞），哪些进程已载入它，有没有换成 meteorjson 或装兼容层 | 2026-12-12 |
 | [ssh-pq-check.sh](ssh-pq-check.sh) | Bash | 检查 SSH 有没有用上抗量子密钥交换（mlkem768x25519 / sntrup761x25519），本机和 authorized_keys 里的钥匙是不是 NSA 公告点名的 Ed25519 / P-256，可实连指定主机看实际协商结果 | 2026-12-05 |
@@ -122,6 +123,38 @@ sudo ./orjson-check.sh -q -d || echo "这台还有 orjson"
 - `-q` 只输出 WARN / CRIT；空目录 + 无进程判 OK；错误选项退出码 64。
 
 **没测到的**：Podman、conda 环境、zipapp / PyInstaller 打包进单个文件的 orjson（找不到 dist-info，脚本看不到）、非 Debian 系系统。
+
+## osc-context-check.sh
+
+systemd 258 起给登录 bash 装了 OSC 3008 钩子，每个提示符和命令都会向终端输出带 machine-id、boot-id、主机名的序列（背景见 [这篇笔记](../security/2026-12-19-systemd-osc3008-bash-machine-id.md)）。脚本查四件事：
+
+- systemd 版本（258 以下直接判没有这个功能）；
+- `/etc/profile.d/80-systemd-osc-context.sh` 在不在，tmpfiles 片段屏蔽了没有，有没有用 dpkg-divert 挂起；
+- 用干净环境起一个登录 bash，看 `PROMPT_COMMAND` 里钩子是不是真在生效（只查当前用户）；
+- `-s 文件` 可选：扫日志文件，数出含 OSC 3008 的行和带 machineid 的行。
+
+只读：不删链接、不改配置，只在需要时打印建议命令。不需要 root。
+
+**用法**（示例）：
+
+```sh
+./osc-context-check.sh                    # 查本机
+./osc-context-check.sh -s typescript.log  # 再扫一个 script 日志，可写多个 -s
+./osc-context-check.sh -q                 # 只输出一行结论
+```
+
+**退出码**：0 没有生效；1 登录 bash 会输出 OSC 3008，或日志里发现了；2 现在没生效但只关了一半（升级或重启后会回来）；3 参数错误。
+
+**实测**（box 上的 Docker 容器，shellcheck `-S warning` 无告警）：
+
+- Debian sid（systemd 263）默认：判钩子生效，退出码 1。
+- 只删链接 + tmpfiles 屏蔽（官方注释的做法）：判“只做了一半”，退出码 2。
+- tmpfiles 屏蔽 + dpkg-divert：判没有生效，退出码 0。
+- 只在 `~/.bashrc` 加笔记里的片段：判当前用户已去掉、整机还开着，退出码 0。
+- `-s`：真实录的 script 日志报 4 行含 OSC 3008、4 行带 machineid；干净文件判 OK；不存在的文件报读不了。`-q` 只出一行。
+- Ubuntu 26.04（systemd 259）默认：判生效，退出码 1。Debian 13（systemd 257）：判不带这个功能，退出码 0。
+
+**没测到的**：真机重启、zsh / fish、非 Debian 系系统（没有 dpkg-divert 时只看 tmpfiles 屏蔽）。
 
 ## ssh-pq-check.sh
 
