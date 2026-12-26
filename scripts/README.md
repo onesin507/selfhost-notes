@@ -13,6 +13,7 @@
 
 | 脚本 | 语言 | 用途 | 收录日期 |
 | --- | --- | --- | --- |
+| [distrobox-v2-precheck.sh](distrobox-v2-precheck.sh) | Bash | 升级 Distrobox 2.0（Go 重写）前后，逐行找出配置文件里 2.0.0 会悄悄忽略的键（container_image_default 等）和不再展开的 $变量 / $(命令) / ~，可列出还是 v1 布局、要 migrate 的容器 | 2026-12-26 |
 | [anacron-backdoor-check.sh](anacron-backdoor-check.sh) | Bash | 检查本机 anacron 是不是 2.3-46–2.3-53 的后门版本（看包版本 + 在程序里找特征串），列出 /tmp、/var/tmp 里可疑的 anacron-* 触发文件 | 2026-12-26 |
 | [apt-trust-audit.sh](apt-trust-audit.sh) | Bash | 列出每个 APT 源有没有 signed-by、全局信任（trusted.gpg / trusted.gpg.d）里有哪些钥匙、任何位置的已吊销或过期钥匙，检查 packages.redis.io 源是否已换 2026-12-16 的新钥匙，可扫目录里的旧钥匙地址 | 2026-12-19 |
 | [osc-context-check.sh](osc-context-check.sh) | Bash | 检查 systemd 258+ 的 OSC 3008 钩子在不在、登录 bash 会不会输出带 machine-id 的序列、tmpfiles 屏蔽和 dpkg-divert 做没做全，可扫已有的日志文件 | 2026-12-19 |
@@ -125,6 +126,18 @@ sudo ./orjson-check.sh -q -d || echo "这台还有 orjson"
 - `-q` 只输出 WARN / CRIT；空目录 + 无进程判 OK；错误选项退出码 64。
 
 **没测到的**：Podman、conda 环境、zipapp / PyInstaller 打包进单个文件的 orjson（找不到 dist-info，脚本看不到）、非 Debian 系系统。
+
+## distrobox-v2-precheck.sh
+
+Distrobox 2.0.0 用 Go 重写后，配置文件按 INI 读，而且官方文档示例里的几个键不再认（背景见 [这篇笔记](../selfhost/2026-12-26-distrobox-2-0-config-keys-ignored.md)）。脚本查：
+
+- 标准位置的配置文件（`/usr/share/distrobox/`、`/etc/distrobox/`、`~/.config/distrobox/distrobox.conf`、`~/.distroboxrc`），`-f 文件` 可再加；
+- 每一行：2.0.0 不认的键（能改名的给出新键名，如 `container_image_default` → `container_image`）、值里的 `$变量` / `$(命令)` / 反引号 / `~`、用了 `export`、不是 key=value 的 shell 语句、写在配置文件里的 `DBX_*`；
+- `-c`：Docker / Podman 里带 `manager=distrobox` 标签的容器，没有 `distrobox.version=2` 标签的报 v1 布局，并给出容器层大小（migrate 要多占的磁盘）。`-m` 指定 podman 或 docker。
+
+只读：不改文件、不动容器，不需要 root（rootful 容器要用 sudo 再跑一次）。`-q` 只输出一行结论。退出码 0 没问题，1 有要改的配置或 v1 容器，3 参数错误。
+
+**测过的**：box 上 Docker 环境，用 2.0.0 官方二进制和 1.8.2.5 旧版，测了没有配置、9 种错误写法、全用新键名、`-f`、v1 和 v2 容器混在一起、迁移之后、指定的管理器不存在、错误参数，结论和退出码都对。键名清单对照 2.0.0 源码 `pkg/config/config.go`，并用 `create --dry-run` 实测了忽略和不展开的情况。没测 Podman。
 
 ## anacron-backdoor-check.sh
 

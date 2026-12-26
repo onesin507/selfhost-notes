@@ -35,6 +35,8 @@ Self-hosting, dev tools & server hardening notes, written in Chinese.
 按日期倒序，每条一行：日期 · 主题 · 标题。
 
 <!-- INDEX:START -->
+- 2026-12-26 · selfhost · [Distrobox 2.0（Go 重写版）升级前看一眼配置：文档示例里的好几个键，新版会悄悄忽略](selfhost/2026-12-26-distrobox-2-0-config-keys-ignored.md)
+- 2026-12-26 · scripts · [distrobox-v2-precheck.sh：升级 Distrobox 2.0 前找出会被忽略的配置键和待迁移的 v1 容器](scripts/README.md#distrobox-v2-prechecksh)
 - 2026-12-26 · security · [anacron 被藏了一年的后门：Debian testing / sid 和 Ubuntu 26.10 中招，稳定版和 LTS 没有](security/2026-12-26-anacron-backdoor-2-3-46.md)
 - 2026-12-26 · scripts · [anacron-backdoor-check.sh：查本机 anacron 是不是后门版本、/tmp 里有没有可疑的触发文件](scripts/README.md#anacron-backdoor-checksh)
 - 2026-12-19 · security · [Redis 的 APT 签名钥匙被吊销：用 packages.redis.io 装的机器要换钥匙，顺便查一遍“全局信任”](security/2026-12-19-redis-apt-signing-key-revoked.md)
