@@ -35,6 +35,8 @@ Self-hosting, dev tools & server hardening notes, written in Chinese.
 按日期倒序，每条一行：日期 · 主题 · 标题。
 
 <!-- INDEX:START -->
+- 2026-12-26 · security · [anacron 被藏了一年的后门：Debian testing / sid 和 Ubuntu 26.10 中招，稳定版和 LTS 没有](security/2026-12-26-anacron-backdoor-2-3-46.md)
+- 2026-12-26 · scripts · [anacron-backdoor-check.sh：查本机 anacron 是不是后门版本、/tmp 里有没有可疑的触发文件](scripts/README.md#anacron-backdoor-checksh)
 - 2026-12-19 · security · [Redis 的 APT 签名钥匙被吊销：用 packages.redis.io 装的机器要换钥匙，顺便查一遍“全局信任”](security/2026-12-19-redis-apt-signing-key-revoked.md)
 - 2026-12-19 · scripts · [apt-trust-audit.sh：查每个 APT 源用哪把钥匙、全局信任里有什么、有没有已吊销的钥匙，以及 Redis 源换没换新钥匙](scripts/README.md#apt-trust-auditsh)
 - 2026-12-19 · security · [systemd 258+ 往 bash 提示符里塞 OSC 3008：每条命令都向终端发 machine-id，照官方注释关掉会自己回来](security/2026-12-19-systemd-osc3008-bash-machine-id.md)

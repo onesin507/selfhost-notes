@@ -13,6 +13,7 @@
 
 | 脚本 | 语言 | 用途 | 收录日期 |
 | --- | --- | --- | --- |
+| [anacron-backdoor-check.sh](anacron-backdoor-check.sh) | Bash | 检查本机 anacron 是不是 2.3-46–2.3-53 的后门版本（看包版本 + 在程序里找特征串），列出 /tmp、/var/tmp 里可疑的 anacron-* 触发文件 | 2026-12-26 |
 | [apt-trust-audit.sh](apt-trust-audit.sh) | Bash | 列出每个 APT 源有没有 signed-by、全局信任（trusted.gpg / trusted.gpg.d）里有哪些钥匙、任何位置的已吊销或过期钥匙，检查 packages.redis.io 源是否已换 2026-12-16 的新钥匙，可扫目录里的旧钥匙地址 | 2026-12-19 |
 | [osc-context-check.sh](osc-context-check.sh) | Bash | 检查 systemd 258+ 的 OSC 3008 钩子在不在、登录 bash 会不会输出带 machine-id 的序列、tmpfiles 屏蔽和 dpkg-divert 做没做全，可扫已有的日志文件 | 2026-12-19 |
 | [gitlab-ai-context-check.sh](gitlab-ai-context-check.sh) | Bash | 检查自建 GitLab（19.2–19.6）议题页里有没有隐藏的 AI 代理指令块、nginx sub_filter 缓解生没生效，以及本机 / 容器里 Omnibus 的版本和配置 | 2026-12-12 |
@@ -124,6 +125,21 @@ sudo ./orjson-check.sh -q -d || echo "这台还有 orjson"
 - `-q` 只输出 WARN / CRIT；空目录 + 无进程判 OK；错误选项退出码 64。
 
 **没测到的**：Podman、conda 环境、zipapp / PyInstaller 打包进单个文件的 orjson（找不到 dist-info，脚本看不到）、非 Debian 系系统。
+
+## anacron-backdoor-check.sh
+
+Debian anacron 2.3-46 到 2.3-53 被植入了本地提权后门（背景见 [这篇笔记](../security/2026-12-26-anacron-backdoor-2-3-46.md)）。脚本查：
+
+- dpkg 里 anacron 的版本，落在受影响区间又不是修复版（Debian 2.3-53.1、Ubuntu 2.3-50ubuntu1.1 / 2.3-53.1ubuntu1）就报 CRIT；
+- 不看版本号，直接在 anacron 程序里找后门特征串；`--binary 路径` 可以查从容器里拷出来的程序；
+- `/tmp`、`/var/tmp`（`--tmp` 可加目录）里的 `anacron-*`：哈希等于公告载荷报 CRIT，正好 4096 字节或是符号链接报 WARN；
+- anacron 的定时器和 cron 条目在不在（只列出）。
+
+只看不改、不联网、不运行 anacron，不需要 root（读不到的文件会提示用 sudo）。退出码 0 / 1 / 2 对应 OK / WARN / CRIT。
+
+**测过的**：用 snapshot.debian.org 上真实的 2.3-43 / 2.3-46 / 2.3-53 / 2.3-53.1 包，在 Debian sid、Debian 13、Ubuntu 24.04 容器里测了 7 种情况，另用假版本号测了 8 个版本的判断，结论全对，详见笔记的实测记录。
+
+**没测到的**：arm64 包、真实的 Ubuntu 26.10、自己编译的 anacron。
 
 ## apt-trust-audit.sh
 
